@@ -32,7 +32,19 @@ finally:
 
 更多网格、槽位和配置字段见 {doc}`../api/chart`。
 
-## 地图主图、南海附图与目标选择
+## 用两个图层保存两种东亚版式
+
+在同一个 Panel 上绑定气温和风羽，第一次保存主图与南海附图，切换模板后再保存仅主图的版式。下面的合成场可直接运行，PNG 写到当前目录。
+
+```{literalinclude} ../examples/panel_plot.py
+:language: python
+```
+
+实际 GRIB 场若已带有一维经纬度坐标与方向单位，可直接从绑定步骤开始。摄氏气温样式要求绝对温度，如输入为 K，先用 {func}`~cedarkit.plots.units.prepare_field` 转成 `degC`。这里的风分量沿真东、真北，所以给出 `vector_basis="earth"`。具有成对方向标记的风场可以省略它。
+
+旧版的位置样式 `panel.plot(t2m, "t2m:cn_summer")` 改写为 `panel.plot(t2m, style="t2m:cn_summer")`。风羽直接传 `u, v`，东亚模板中原来的 `layer=[0]` 对应 `subplots="main"`。便捷入口的默认目标 `"all"` 会在每次保存时随版式重新展开。
+
+## 在 Chart 上显式选择画法和目标
 
 ```python
 import cartopy.crs as ccrs
@@ -70,8 +82,7 @@ finally:
 ```
 
 `subplots="all"` 会将温度层绘制到当前模板声明的主图和附图；字段范围必须覆盖
-这两个区域。风羽层只指向 `main`。也可以传一个或多个固定子图 ID。地图数据必须给出 `data_crs`；向量
-分量必须分别传入，且坐标和单位相容。
+这两个区域。风羽层只指向 `main`。也可以传一个或多个固定子图 ID。在 Chart 上直接绑定地图数据时要给出 `data_crs`。向量分量分别传入，两者的坐标和单位须相容。
 
 ## 配置对象与模板切换
 
