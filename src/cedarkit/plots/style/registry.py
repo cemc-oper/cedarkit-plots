@@ -355,7 +355,7 @@ def metadata_from_field(field: xr.DataArray) -> Dict[str, Any]:
     """
     metadata: Dict[str, Any] = {}
     attrs = field.attrs
-    for key in ("cemc_name", "eccodes_name", "wgrib2_name", "units", "temperature_kind", "accumulation_hours"):
+    for key in ("cedarkit_parameter_id", "cemc_name", "eccodes_name", "wgrib2_name", "units", "temperature_kind", "accumulation_hours"):
         value = attrs.get(key)
         if value is not None:
             metadata[key] = value

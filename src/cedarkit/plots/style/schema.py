@@ -73,6 +73,7 @@ class StrictModel(BaseModel):
 class CriteriaEntry(StrictModel):
     """One identity entry; all set keys must match (AND)."""
 
+    cedarkit_parameter_id: Optional[str] = None
     cemc_name: Optional[str] = None
     eccodes_name: Optional[str] = None
     wgrib2_name: Optional[str] = None
@@ -89,7 +90,7 @@ class CriteriaEntry(StrictModel):
         if all(
             getattr(self, key) is None
             for key in (
-                "cemc_name", "eccodes_name", "wgrib2_name",
+                "cedarkit_parameter_id", "cemc_name", "eccodes_name", "wgrib2_name",
                 "first_level_type", "first_level",
                 "second_level_type", "second_level",
                 "discipline", "category", "number",

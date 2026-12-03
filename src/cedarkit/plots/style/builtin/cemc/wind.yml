@@ -2,6 +2,8 @@
 # Palette provenance: resources/palettes/NOTICE.txt.
 id: wind
 criteria:
+- cedarkit_parameter_id: cedarkit.u10m
+- cedarkit_parameter_id: cedarkit.v10m
 - cemc_name: u
 - cemc_name: v
 - eccodes_name: u

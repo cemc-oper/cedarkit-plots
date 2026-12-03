@@ -2,6 +2,7 @@
 # Palette provenance: resources/palettes/NOTICE.txt.
 id: t2m
 criteria:
+- cedarkit_parameter_id: cedarkit.t2m
 - cemc_name: t2m
 - eccodes_name: 2t
 - eccodes_name: t
