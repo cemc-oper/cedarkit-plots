@@ -175,7 +175,7 @@ def check_styles():
                     if style.label:
                         assert artist.labelTexts, identifier
             rendered.append(identifier)
-    assert len(rendered) == 37
+    assert len(rendered) == 38 and 'cemc.wind:cn_mps' in rendered
     return rendered
 
 
@@ -184,9 +184,10 @@ def check_examples(output):
     import numpy as np
     import xarray as xr
     import yaml
-    from cedarkit.plots import quickplot
+    from cedarkit.plots import Panel, quickplot
     from cedarkit.plots.config import LayoutSpec
     from cedarkit.plots.style import StyleRegistry, ContourStyle
+    from cedarkit.plots.units import prepare_field
     x, y = np.meshgrid(np.linspace(-1, 1, 30), np.linspace(-1, 1, 24))
     raw = xr.DataArray(273.15+16+20*x+8*np.sin(3*y), dims=('y', 'x'),
                        attrs={'units': 'K', 'temperature_kind': 'absolute', 'cemc_name': 't2m',
@@ -194,6 +195,15 @@ def check_examples(output):
     original = raw.copy(deep=True)
     levels = np.arange(-12, 48, 4)
     reports = {}
+    temperature = prepare_field(raw, units='degC', temperature_kind='absolute').field
+    with Panel() as panel:
+        layer = panel.plot(temperature)
+        assert panel.fig is None and layer.data is temperature
+        panel.save(output/'panel-plot.png')
+        assert layer.method == 'contourf' and tuple(layer.results) == ('main',)
+        np.testing.assert_array_equal(layer.results['main'].mappable.levels, levels)
+        reports['panel_plot'] = {'method': layer.method, 'targets': list(layer.results)}
+    assert panel.closed and plt.imread(output/'panel-plot.png').size > 0
     with quickplot.plot(raw, units='degC', title='Installed wheel: CEMC temperature',
                         colorbar_label='degC', output=output/'temperature.png') as result:
         np.testing.assert_allclose(result.layer.data.values, raw.values-273.15, rtol=0, atol=1e-12)
@@ -283,7 +293,7 @@ def main():
     if args.artifact_only:
         print('PASS: wheel/sdist resources; 21 China map files; 51 palettes / 1766 RGBA rows; no legacy color files or APIs')
     else:
-        print('PASS: installed wheel; 20 CEMC styles / 37 variants; 51 palettes / 1766 RGBA rows; generic, overrides, 3 examples')
+        print(f"PASS: installed wheel, {len(report['rendered_variants'])} CEMC variants, palette and plotting examples")
 
 
 if __name__ == '__main__':
