@@ -5,6 +5,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import numpy as np
+import pytest
 import xarray as xr
 import cartopy.crs as ccrs
 
@@ -55,19 +56,25 @@ def test_rendered_mps_symbols_receive_physical_vectors_without_rescaling():
     xr.testing.assert_identical(v, before_v)
 
 
-def test_earth_relative_mps_vectors_rotate_without_changing_speed():
+@pytest.mark.parametrize("entry", ["chart", "panel"])
+def test_earth_relative_mps_vectors_rotate_without_changing_speed(entry):
     lon, lat = [90., 105., 120.], [20., 45.]
     u = xr.DataArray(np.full((2, 3), 4.), dims=("lat", "lon"),
-                     coords={"lat": lat, "lon": lon}, attrs={"units": "m/s"})
-    v = u.copy(data=np.zeros((2, 3)))
+                     coords={"lat": ("lat", lat, {"units": "degrees_north"}),
+                             "lon": ("lon", lon, {"units": "degrees_east"})},
+                     attrs={"units": "m/s", "standard_name": "eastward_wind"})
+    v = u.copy(data=np.zeros((2, 3))).assign_attrs(standard_name="northward_wind")
     domain = Domain(extent=(90, 120, 20, 45), extent_crs=ccrs.PlateCarree(),
                     map_crs=ccrs.LambertConformal(central_longitude=105, central_latitude=35))
     with Panel() as panel:
         chart = panel.add_chart()
         chart.configure(subplots={"main": SubplotSpec(kind="map", domain=domain,
                                                        basemap=BasemapSpec(features=()))})
-        layer = chart.barbs(u, v, style=StyleRegistry.default().get_style("cemc.wind:cn_mps"),
-                            data_crs=ccrs.PlateCarree(), vector_basis="earth")
+        if entry == "panel":
+            layer = panel.plot(u, v, style="wind:cn_mps")
+        else:
+            layer = chart.barbs(u, v, style=StyleRegistry.default().get_style("cemc.wind:cn_mps"),
+                                data_crs=ccrs.PlateCarree(), vector_basis="earth")
         panel.render()
         artist = layer.results["main"].artists[0]
         rotated_u, rotated_v = artist.u.reshape((2, 3)), artist.v.reshape((2, 3))
