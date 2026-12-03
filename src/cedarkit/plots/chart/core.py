@@ -49,6 +49,7 @@ from cedarkit.plots.errors import ClosedError, ContentError, Issue, RenderError,
 from cedarkit.plots.map.annotations import add_map_info_text
 from cedarkit.plots.units import canonical_unit, unit_dimension, validate_temperature_kind
 from cedarkit.plots.style import BarbStyle, ContourLabelStyle, ContourStyle, LevelStep, Style
+from ._binding import plot_crs, plot_method, plot_vector_basis
 
 
 def _content_error(message: str, *, code: str = "invalid_content", path: tuple[str, ...] = ()) -> None:
@@ -121,7 +122,7 @@ def _validate_data(method: str, data: Any) -> None:
             _content_error("barbs data must be a strict (u, v) DataArray tuple", code="invalid_data")
 
 
-def _layer_targets(layer: "PlotLayer", spec: ChartSpec) -> tuple[str, ...]:
+def _subplot_targets(value: str | tuple[str, ...], spec: ChartSpec, chart_id: str, layer_id: str | None) -> tuple[str, ...]:
     subplots = spec.subplots
     enabled = tuple(
         key
@@ -131,7 +132,6 @@ def _layer_targets(layer: "PlotLayer", spec: ChartSpec) -> tuple[str, ...]:
         )
         if value.enabled
     )
-    value = layer.subplots
     if value == "all":
         return enabled
     if isinstance(value, str):
@@ -141,11 +141,15 @@ def _layer_targets(layer: "PlotLayer", spec: ChartSpec) -> tuple[str, ...]:
     missing = tuple(target for target in targets if target not in subplots or not subplots[target].enabled)
     if missing:
         _content_error(
-            f"layer {layer.id!r} targets missing or disabled subplots {missing!r}",
+            f"layer {layer_id!r} targets missing or disabled subplots {missing!r}",
             code="missing_target",
-            path=("charts", layer.chart.id, "subplots"),
+            path=("charts", chart_id, "subplots"),
         )
     return tuple(targets)
+
+
+def _layer_targets(layer: "PlotLayer", spec: ChartSpec) -> tuple[str, ...]:
+    return _subplot_targets(layer.subplots, spec, layer.chart.id, layer.id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +339,8 @@ class Chart:
         self._layers: dict[str, PlotLayer] = {}
         self._used_layer_ids: set[str] = set()
         self._next_layer_number = 1
+        # A new implicit chart is published together with its first valid layer.
+        self._initial_spec: ChartSpec | None = None
         self._config = ChartSpec()
         self._subplots: Mapping[str, Subplot] = MappingProxyType({})
         self._titles: dict[str, str] = {}
@@ -444,7 +450,6 @@ class Chart:
             while f"plot_{self._next_layer_number}" in self._used_layer_ids:
                 self._next_layer_number += 1
             layer_id = f"plot_{self._next_layer_number}"
-            self._next_layer_number += 1
         _check_id(layer_id, "layer id")
         if layer_id in self._used_layer_ids:
             _content_error(f"duplicate or reused layer id {layer_id!r}", code="duplicate_id")
@@ -732,6 +737,65 @@ class Panel:
         self._revision += 1
         return chart
 
+    def _single_plot_chart(self) -> tuple[Chart, ChartSpec]:
+        effective = self._resolve()
+        if len(self._charts) == 1:
+            chart = next(iter(self._charts.values()))
+            return chart, effective.charts[chart.id]
+        if self._charts:
+            _content_error(f"choose a Chart from {tuple(self._charts)!r} and call its plotting method",
+                           code="ambiguous_chart")
+
+        layout = effective.layout
+        named = set(layout.placements) | self._chart_configs.keys()
+        capacity = layout.expected_charts
+        if capacity is None and layout.mode == "absolute":
+            capacity = len(layout.placements)
+        if capacity is None:
+            # Resolution expands auto rows to the current chart count.
+            preset = self._template.layout if self._template is not None else UNSET
+            declared = _merge_template_value(preset, self._layout)
+            if declared is UNSET or declared.rows != "auto":
+                reserved = sum(slot.position.rowspan * slot.position.colspan
+                               for slot in layout.slots.values() if slot.enabled)
+                spans = sum(cell.rowspan * cell.colspan - 1 for cell in layout.placements.values())
+                capacity = layout.rows * layout.columns - reserved - spans
+        if capacity != 1 or len(named) > 1:
+            _content_error("Panel.plot needs a single-chart layout; use add_chart() to choose a Chart",
+                           code="ambiguous_chart")
+        chart_id = next(iter(named), f"chart_{self._next_chart_number}")
+        chart = Chart(self, chart_id)
+        spec = self._resolve(declarations=self._declarations((chart_id, None)), complete=True).charts[chart_id]
+        chart._initial_spec = spec
+        return chart, spec
+
+    def plot(
+        self, data: xr.DataArray, v: xr.DataArray | None = None, *,
+        style: Style | str | None = None, subplots: str | list[str] | tuple[str, ...] = "all",
+        data_crs: ccrs.CRS | str | None = "auto", vector_basis: str = "auto",
+        id: str | None = None, zorder: float | None = None,
+    ) -> PlotLayer:
+        """Bind one scalar field or a U/V pair to the single Chart. Drawing is deferred until render or save."""
+        self._ensure_open()
+        chart, spec = self._single_plot_chart()
+        targets = _normalise_targets(subplots)
+        target_ids = _subplot_targets(targets, spec, chart.id, id)
+        kinds = {spec.subplots[target].kind for target in target_ids}
+        if len(kinds) != 1:
+            _content_error("use subplots to select enabled targets of one kind (map or XY)", code="invalid_target")
+        kind = kinds.pop()
+        method, resolved = plot_method(data, v, style)
+        crs = plot_crs((data,) if v is None else (data, v), kind, data_crs)
+        basis = plot_vector_basis(data, v, kind, vector_basis)
+        kwargs = dict(style=resolved, subplots=targets, data_crs=crs, id=id)
+        if zorder is not None:
+            kwargs["zorder"] = zorder
+        if method == "barbs":
+            return chart.barbs(data, v, vector_basis=basis, **kwargs)
+        if method == "contourf":
+            return chart.contourf(data, **kwargs)
+        return chart.contour(data, **kwargs)
+
     def set_title(self, text: str | None, *, id: str = "title") -> None:
         """Set or remove a title attached to the Panel figure."""
         self._ensure_open()
@@ -866,12 +930,16 @@ class Panel:
 
     def _add_layer(self, layer: PlotLayer) -> None:
         self._ensure_open()
-        effective = self._resolve()
-        spec = effective.charts[layer.chart.id]
+        chart = layer.chart
+        spec = chart._initial_spec if chart._initial_spec is not None else self._resolve().charts[chart.id]
         self._validate_layer_against_spec(layer, spec, allow_pending=True)
-        if layer.id in layer.chart._layers or layer.id in layer.chart._used_layer_ids:
+        if layer.id in chart._layers or layer.id in chart._used_layer_ids:
             _content_error(f"duplicate or reused layer id {layer.id!r}", code="duplicate_id")
-        layer.chart._layers[layer.id] = layer
+        chart._layers[layer.id] = layer
+        if chart._initial_spec is not None:
+            chart._initial_spec = None
+            self._charts[chart.id] = chart
+            self._used_chart_ids.add(chart.id)
         self._revision += 1
 
     def _update_layer(self, layer: PlotLayer, *, data: Any, style: Style, subplots: Any, data_crs: Any, vector_basis: Any, zorder: Any) -> None:
