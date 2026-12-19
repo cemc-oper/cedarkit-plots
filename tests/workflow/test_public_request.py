@@ -56,3 +56,28 @@ def test_unbound_time_and_conflicting_query_are_structured_errors(tmp_path):
     with pytest.raises(QueryError) as caught:
         public_request_from_field_request(conflicting, source=source)
     assert caught.value.code == "constraint_conflict"
+
+
+@pytest.mark.parametrize("kind", ["file", "local", "cmadaas"])
+def test_request_round_trip_keeps_source_scope_and_effective_times(tmp_path, kind):
+    source = {
+        "file": {"kind": "file", "path": str(tmp_path / "forecast.grib2")},
+        "local": {"kind": "local", "root": str(tmp_path), "dataset": "cma_gfs_gmf"},
+        "cmadaas": {"kind": "cmadaas", "dataset": "cma_gfs_gmf_cmadaas"},
+    }[kind]
+    context = {"scope": {"level_type": "height_above_ground"}}
+    direct = public_request_from_field_request(
+        _field(), source=source, context=context, completeness="required"
+    )
+    assert direct.to_dict()["source"] == source
+    assert direct.to_dict()["context"] == context
+    assert direct.completeness == "required"
+    for extension in ("json", "yaml"):
+        path = tmp_path / f"request.{extension}"
+        direct.dump(path)
+        restored = Request.load(path)
+        assert restored == direct
+        assert restored.queries[0].time == "2026-08-30T00:00:00Z"
+        assert restored.queries[0].valid_time == "2026-08-31T00:00:00Z"
+        assert restored.queries[0].step == "PT86400S"
+    assert not (tmp_path / "forecast.grib2").exists()
